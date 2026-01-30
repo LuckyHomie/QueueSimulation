@@ -5,7 +5,9 @@ namespace QueueSimulation.ViewModels;
 
 public partial class ClientVm : ObservableObject
 {
-    public Client Model { get; }
+    [ObservableProperty] private string fileSizes = "";
+    [ObservableProperty] private double priority;
+    [ObservableProperty] private double progress;
 
     public ClientVm(Client model)
     {
@@ -13,20 +15,16 @@ public partial class ClientVm : ObservableObject
         RefreshFromModel();
     }
 
-    public int Id => Model.Id;
+    public Client Model { get; }
 
-    [ObservableProperty] private string fileSizes = "";
-    [ObservableProperty] private double progress;
-    [ObservableProperty] private double priority;
+    public int Id => Model.Id;
 
     public void RefreshFromModel()
     {
         FileSizes = Model.FileSizesText;
 
-        // progress tylko dla aktualnie przetwarzanego pliku
-        Progress = (Model.CurrentFileProgress * 100);
+        Progress = Model.CurrentFileProgress * 100;
 
-        // Priority jest z Model.Priority (albo ustawiany przez VM)
         Priority = Model.Priority;
     }
 }

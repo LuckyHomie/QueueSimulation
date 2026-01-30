@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using QueueSimulation.Constants;
@@ -14,20 +13,16 @@ namespace QueueSimulation.ViewModels;
 public partial class MainWindowViewModel : ObservableObject
 {
     private readonly SimulationEngine _engine = new();
-    private int _nextClientId = 1;
-    private readonly Random _rng = new();
     private readonly int?[] _folderClientId = new int?[5];
+    private readonly Random _rng = new();
+    private int _nextClientId = 1;
 
-    public ObservableCollection<ClientVm> ClientQueue { get; } = new();
-    public ObservableCollection<FolderVm> Folders { get; } = new();
-
-    // UI inputy (jak na screenie)
     [ObservableProperty] private int numberOfFiles = 1;
     [ObservableProperty] private int smallestFileSizeMb = 1;
 
     public MainWindowViewModel()
     {
-        for (int i = 0; i < 5; i++)
+        for (var i = 0; i < 5; i++)
             Folders.Add(new FolderVm(i) { Title = $"Folder {i + 1}" });
 
         _engine.OnFolderClientChanged = OnFolderClientChanged;
@@ -35,6 +30,9 @@ public partial class MainWindowViewModel : ObservableObject
         _engine.OnStateChanged = RecomputePrioritiesAndRefresh;
         _engine.OnClientCompleted = OnClientCompleted;
     }
+
+    public ObservableCollection<ClientVm> ClientQueue { get; } = new();
+    public ObservableCollection<FolderVm> Folders { get; } = new();
 
     [RelayCommand]
     private void StartSimulation()
@@ -56,14 +54,14 @@ public partial class MainWindowViewModel : ObservableObject
     {
         Console.WriteLine("AddClient clicked");
 
-        int files = Math.Max(1, NumberOfFiles);
-        int min = Math.Max(1, SmallestFileSizeMb);
+        var files = Math.Max(1, NumberOfFiles);
+        var min = Math.Max(1, SmallestFileSizeMb);
 
-        int smallest = min;
+        var smallest = min;
 
         var sizes = new List<int>(files) { smallest };
-        
-        for (int i = 1; i < files; i++)
+
+        for (var i = 1; i < files; i++)
             sizes.Add(_rng.Next(smallest + 1, SimulationConstants.MaxFileSizeMb));
 
         sizes = sizes.OrderBy(_ => _rng.Next()).ToList();
@@ -75,13 +73,13 @@ public partial class MainWindowViewModel : ObservableObject
         _engine.Enqueue(client);
         RecomputePrioritiesAndRefresh();
     }
-    
+
     private void OnClientCompleted(Client client)
     {
         var vm = ClientQueue.FirstOrDefault(x => x.Model == client);
         if (vm != null)
             ClientQueue.Remove(vm);
-        
+
         RecomputePrioritiesAndRefresh();
     }
 
@@ -116,8 +114,7 @@ public partial class MainWindowViewModel : ObservableObject
         vm?.RefreshFromModel();
 
         // 2) odśwież foldery, w których ten klient aktualnie pracuje
-        for (int i = 0; i < _folderClientId.Length; i++)
-        {
+        for (var i = 0; i < _folderClientId.Length; i++)
             if (_folderClientId[i] == client.Id)
             {
                 var folderVm = Folders[i];
@@ -130,25 +127,24 @@ public partial class MainWindowViewModel : ObservableObject
                 folderVm.Progress = pct;
                 folderVm.ProgressText = $"{pct:0}%";
             }
-        }
     }
 
     private void RecomputePrioritiesAndRefresh()
     {
-        double nowSim = _engine.SimulationSeconds;
+        var nowSim = _engine.SimulationSeconds;
 
-        int k = Math.Max(1, ClientQueue.Count(x => x.Model.Files.Count > 0));
+        var k = Math.Max(1, ClientQueue.Count(x => x.Model.Files.Count > 0));
 
         foreach (var c in ClientQueue)
         {
             if (c.Model.Files.Count == 0) continue;
 
-            double t = nowSim - c.Model.EnqueuedAtSimSeconds;
+            var t = nowSim - c.Model.EnqueuedAtSimSeconds;
             if (t < 0) t = 0;
 
             double s = c.Model.SmallestFileSizeMb;
 
-            double p = (t / k) + (k / Math.Log(1.0 + s));
+            var p = t / k + k / Math.Log(1.0 + s);
 
             c.Model.Priority = p;
             c.Priority = p;

@@ -11,29 +11,46 @@ namespace QueueSimulation.Services;
 
 public sealed class SimulationEngine
 {
+    private readonly object _clockLock = new();
+    private readonly Client?[] _folderCurrent = new Client?[5];
+
+    private readonly SemaphoreSlim[] _folderSemaphores =
+        Enumerable.Range(0, 5).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private readonly ManualResetEventSlim _pauseGate = new(true);
     private readonly ConcurrentQueue<Client> _queue = new();
     private readonly object _queueLock = new();
-    private readonly SemaphoreSlim[] _folderSemaphores = Enumerable.Range(0, 5).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-    private readonly Client?[] _folderCurrent = new Client?[5];
     private readonly HashSet<int> _waitingIds = new();
-    private bool _isRunning;
-    private volatile bool _isPaused;
-    private readonly ManualResetEventSlim _pauseGate = new(true);
-    private readonly object _clockLock = new();
-    private TimeSpan _simElapsed = TimeSpan.Zero;
-    private DateTimeOffset? _resumeUtc;
-    
-    public bool IsRunning => _isRunning;
-    public bool IsPaused => _isPaused;
 
     private CancellationTokenSource? _cts;
+    private volatile bool _isPaused;
+    private DateTimeOffset? _resumeUtc;
     private Task? _schedulerTask;
-
-    // callbacks do VM (bez bezpośredniej zależności na VM)
-    public Action? OnStateChanged; // np. “odśwież UI”
-    public Action<int, Client?>? OnFolderClientChanged; // folderIndex -> client
-    public Action<Client>? OnClientUpdated;
+    private TimeSpan _simElapsed = TimeSpan.Zero;
     public Action<Client>? OnClientCompleted;
+    public Action<Client>? OnClientUpdated;
+    public Action<int, Client?>? OnFolderClientChanged;
+
+    public Action? OnStateChanged;
+
+    public bool IsRunning { get; private set; }
+
+    public bool IsPaused => _isPaused;
+
+    public double SimulationSeconds
+    {
+        get
+        {
+            lock (_clockLock)
+            {
+                if (!IsRunning) return _simElapsed.TotalSeconds;
+                if (_isPaused || _resumeUtc is null) return _simElapsed.TotalSeconds;
+
+                var now = DateTimeOffset.UtcNow;
+                return (_simElapsed + (now - _resumeUtc.Value)).TotalSeconds;
+            }
+        }
+    }
 
     public void Enqueue(Client client)
     {
@@ -53,24 +70,24 @@ public sealed class SimulationEngine
     public void Start()
     {
         if (_cts != null) return;
-        
+
         lock (_clockLock)
         {
             _simElapsed = TimeSpan.Zero;
             _resumeUtc = DateTimeOffset.UtcNow;
         }
 
-        _isRunning = true;
+        IsRunning = true;
         _isPaused = false;
         _pauseGate.Set();
 
         _cts = new CancellationTokenSource();
         _schedulerTask = Task.Run(() => SchedulerLoop(_cts.Token));
     }
-    
+
     public void Pause()
     {
-        if (!_isRunning) return;
+        if (!IsRunning) return;
 
         lock (_clockLock)
         {
@@ -87,7 +104,7 @@ public sealed class SimulationEngine
 
     public void Resume()
     {
-        if (!_isRunning) return;
+        if (!IsRunning) return;
 
         lock (_clockLock)
         {
@@ -103,11 +120,19 @@ public sealed class SimulationEngine
     {
         if (_cts == null) return;
         _cts.Cancel();
-        try { if (_schedulerTask != null) await _schedulerTask; } catch { /* ignored */ }
+        try
+        {
+            if (_schedulerTask != null) await _schedulerTask;
+        }
+        catch
+        {
+            /* ignored */
+        }
+
         _cts.Dispose();
         _cts = null;
-        
-        _isRunning = false;
+
+        IsRunning = false;
         _isPaused = false;
         _pauseGate.Set();
     }
@@ -118,14 +143,14 @@ public sealed class SimulationEngine
         {
             _pauseGate.Wait(ct);
 
-            int folderIndex = TryReserveFreeFolder();
+            var folderIndex = TryReserveFreeFolder();
             if (folderIndex == -1)
             {
                 await Task.Delay(10, ct);
                 continue;
             }
 
-            Client? selected = SelectHighestPriorityClient();
+            var selected = SelectHighestPriorityClient();
             if (selected == null)
             {
                 // nie ma klienta — zwolnij rezerwację folderu
@@ -137,43 +162,23 @@ public sealed class SimulationEngine
             _ = Task.Run(() => ProcessClientInFolderAsync(selected, folderIndex, ct), ct);
         }
     }
-    
+
     private int TryReserveFreeFolder()
     {
-        for (int i = 0; i < 5; i++)
-        {
-            // atomowo rezerwujemy folder — jeśli semafor wolny, to go zabieramy
+        for (var i = 0; i < 5; i++)
+            // atomowa rezerwacja folder — jeśli semafor wolny, to jest zabierany
             if (_folderSemaphores[i].Wait(0))
-            {
                 return i;
-            }
-        }
-        return -1;
-    }
-    
-    public double SimulationSeconds
-    {
-        get
-        {
-            lock (_clockLock)
-            {
-                if (!_isRunning) return _simElapsed.TotalSeconds;
-                if (_isPaused || _resumeUtc is null) return _simElapsed.TotalSeconds;
 
-                var now = DateTimeOffset.UtcNow;
-                return (_simElapsed + (now - _resumeUtc.Value)).TotalSeconds;
-            }
-        }
+        return -1;
     }
 
 
     private int FindFreeFolderIndex()
     {
-        for (int i = 0; i < 5; i++)
-        {
+        for (var i = 0; i < 5; i++)
             if (_folderCurrent[i] == null && _folderSemaphores[i].CurrentCount == 1)
                 return i;
-        }
         return -1;
     }
 
@@ -187,7 +192,10 @@ public sealed class SimulationEngine
             var best = list.OrderByDescending(c => c.Priority).First();
 
             var remaining = list.Where(c => c != best).ToList();
-            while (_queue.TryDequeue(out _)) { }
+            while (_queue.TryDequeue(out _))
+            {
+            }
+
             foreach (var c in remaining) _queue.Enqueue(c);
 
             _waitingIds.Remove(best.Id);
@@ -201,7 +209,7 @@ public sealed class SimulationEngine
         {
             _folderCurrent[folderIndex] = client;
 
-            // wybieramy najmniejszy plik klienta
+            // najmniejszy plik klienta
             var file = client.Files.OrderBy(f => f.SizeMb).FirstOrDefault();
             if (file == null)
             {
@@ -235,17 +243,15 @@ public sealed class SimulationEngine
             RaiseClientUpdated(client);
 
             if (client.Files.Count == 0)
-            {
                 // klient skończony => usuń z UI
                 Dispatcher.UIThread.Post(() => OnClientCompleted?.Invoke(client));
-            }
             else
-            {
                 // klient wraca do kolejki => priorytety przeliczysz w VM na OnStateChanged
                 Enqueue(client);
-            }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+        }
         finally
         {
             _folderCurrent[folderIndex] = null;
@@ -268,5 +274,7 @@ public sealed class SimulationEngine
     }
 
     private void RaiseClientUpdated(Client client)
-        => Dispatcher.UIThread.Post(() => OnClientUpdated?.Invoke(client));
+    {
+        Dispatcher.UIThread.Post(() => OnClientUpdated?.Invoke(client));
+    }
 }
