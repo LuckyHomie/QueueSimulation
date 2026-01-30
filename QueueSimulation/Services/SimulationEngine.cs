@@ -12,10 +12,16 @@ namespace QueueSimulation.Services;
 public sealed class SimulationEngine
 {
     private readonly ConcurrentQueue<Client> _queue = new();
-    private readonly object _queueLock = new(); // do “snapshotów” i usuwania wybranego klienta
+    private readonly object _queueLock = new();
     private readonly SemaphoreSlim[] _folderSemaphores = Enumerable.Range(0, 5).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly Client?[] _folderCurrent = new Client?[5];
     private readonly HashSet<int> _waitingIds = new();
+    private bool _isRunning;
+    private volatile bool _isPaused;
+    private readonly ManualResetEventSlim _pauseGate = new(true);
+
+    public bool IsRunning => _isRunning;
+    public bool IsPaused => _isPaused;
 
     private CancellationTokenSource? _cts;
     private Task? _schedulerTask;
@@ -44,8 +50,29 @@ public sealed class SimulationEngine
     public void Start()
     {
         if (_cts != null) return;
+
+        _isRunning = true;
+        _isPaused = false;
+        _pauseGate.Set();
+
         _cts = new CancellationTokenSource();
         _schedulerTask = Task.Run(() => SchedulerLoop(_cts.Token));
+    }
+    
+    public void Pause()
+    {
+        if (!_isRunning) return;
+        _isPaused = true;
+        _pauseGate.Reset();
+        OnStateChanged?.Invoke();
+    }
+
+    public void Resume()
+    {
+        if (!_isRunning) return;
+        _isPaused = false;
+        _pauseGate.Set();
+        OnStateChanged?.Invoke();
     }
 
     public async Task StopAsync()
@@ -55,12 +82,18 @@ public sealed class SimulationEngine
         try { if (_schedulerTask != null) await _schedulerTask; } catch { /* ignored */ }
         _cts.Dispose();
         _cts = null;
+        
+        _isRunning = false;
+        _isPaused = false;
+        _pauseGate.Set();
     }
 
     private async Task SchedulerLoop(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
+            _pauseGate.Wait(ct);
+
             // znajdź wolny folder
             int freeFolder = FindFreeFolderIndex();
             if (freeFolder == -1)
@@ -134,10 +167,9 @@ public sealed class SimulationEngine
 
             double speedMbPerSec = 8 + folderIndex * 1.5;
 
-            file.UploadedMb = 0;
-
             while (file.UploadedMb < file.SizeMb && !ct.IsCancellationRequested)
             {
+                _pauseGate.Wait(ct);
                 await Task.Delay(80, ct);
                 file.UploadedMb += speedMbPerSec * 0.08;
                 if (file.UploadedMb > file.SizeMb) file.UploadedMb = file.SizeMb;

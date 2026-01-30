@@ -37,10 +37,19 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void StartSimulation() => _engine.Start();
+    private void StartSimulation()
+    {
+        if (!_engine.IsRunning)
+            _engine.Start();
+        else
+            _engine.Resume();
+    }
 
     [RelayCommand]
-    private async Task StopSimulation() => await _engine.StopAsync();
+    private void StopSimulation()
+    {
+        _engine.Pause();
+    }
 
     [RelayCommand]
     private void AddClient()
