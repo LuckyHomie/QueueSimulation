@@ -7,9 +7,12 @@ namespace QueueSimulation.Models;
 public sealed class Client
 {
     public int Id { get; }
-    public DateTimeOffset EnqueuedAt { get; } = DateTimeOffset.UtcNow;
-    public List<SimFile> Files { get; } = new();
+    public DateTimeOffset EnqueuedAt { get; private set; } = DateTimeOffset.UtcNow;
+    public SimFile? CurrentFile { get; set; }
     public double Priority { get; set; }
+    public void MarkEnqueuedNow() => EnqueuedAt = DateTimeOffset.UtcNow;
+
+    public List<SimFile> Files { get; } = new();
 
     public Client(int id, IEnumerable<int> fileSizesMb)
     {
@@ -19,14 +22,7 @@ public sealed class Client
 
     public int SmallestFileSizeMb => Files.Count == 0 ? 1 : Files.Min(f => f.SizeMb);
 
-    public double TotalProgress
-    {
-        get
-        {
-            if (Files.Count == 0) return 1;
-            return Files.Average(f => f.Progress);
-        }
-    }
+    public double CurrentFileProgress => CurrentFile?.Progress ?? 0.0;
 
     public string FileSizesText => string.Join(", ", Files.Select(f => f.SizeMb));
 }

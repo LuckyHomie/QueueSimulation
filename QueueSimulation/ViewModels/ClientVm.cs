@@ -10,14 +10,23 @@ public partial class ClientVm : ObservableObject
     public ClientVm(Client model)
     {
         Model = model;
-        Progress = model.TotalProgress * 100;
-        Priority = 0;
+        RefreshFromModel();
     }
 
     public int Id => Model.Id;
 
-    public string FileSizes => Model.FileSizesText;
-
+    [ObservableProperty] private string fileSizes = "";
     [ObservableProperty] private double progress;
     [ObservableProperty] private double priority;
+
+    public void RefreshFromModel()
+    {
+        FileSizes = Model.FileSizesText;
+
+        // progress tylko dla aktualnie przetwarzanego pliku
+        Progress = (Model.CurrentFileProgress * 100);
+
+        // Priority jest z Model.Priority (albo ustawiany przez VM)
+        Priority = Model.Priority;
+    }
 }

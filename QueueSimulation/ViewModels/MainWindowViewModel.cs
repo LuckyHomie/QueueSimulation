@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using QueueSimulation.Constants;
 using QueueSimulation.Models;
 using QueueSimulation.Services;
 
@@ -31,6 +32,7 @@ public partial class MainWindowViewModel : ObservableObject
         _engine.OnFolderClientChanged = OnFolderClientChanged;
         _engine.OnClientUpdated = OnClientUpdated;
         _engine.OnStateChanged = RecomputePrioritiesAndRefresh;
+        _engine.OnClientCompleted = OnClientCompleted;
     }
 
     [RelayCommand]
@@ -44,16 +46,15 @@ public partial class MainWindowViewModel : ObservableObject
     {
         Console.WriteLine("AddClient clicked");
 
-        // Tworzymy klienta z losową liczbą plików (lub z NumberOfFiles),
-        // przy czym najmniejszy plik ma co najmniej SmallestFileSizeMb.
         int files = Math.Max(1, NumberOfFiles);
-        var sizes = new List<int>(files);
+        int min = Math.Max(1, SmallestFileSizeMb);
+        
+        int smallest = _rng.Next(min, SimulationConstants.MaxFileSizeMb / 10);
 
-        // gwarantuj “smallest”
-        sizes.Add(Math.Max(1, SmallestFileSizeMb));
-
+        var sizes = new List<int>(files) { smallest };
+        
         for (int i = 1; i < files; i++)
-            sizes.Add(_rng.Next(SmallestFileSizeMb, SmallestFileSizeMb + 100_000)); // MB – jak na screenie duże wartości
+            sizes.Add(_rng.Next(smallest + 1, SimulationConstants.MaxFileSizeMb));
 
         sizes = sizes.OrderBy(_ => _rng.Next()).ToList();
 
@@ -62,6 +63,16 @@ public partial class MainWindowViewModel : ObservableObject
         ClientQueue.Add(vm);
 
         _engine.Enqueue(client);
+        RecomputePrioritiesAndRefresh();
+    }
+    
+    private void OnClientCompleted(Client client)
+    {
+        var vm = ClientQueue.FirstOrDefault(x => x.Model == client);
+        if (vm != null)
+            ClientQueue.Remove(vm);
+
+        // to zmienia k => przelicz priorytety
         RecomputePrioritiesAndRefresh();
     }
 
@@ -74,32 +85,41 @@ public partial class MainWindowViewModel : ObservableObject
             folderVm.Progress = 0;
             return;
         }
+        
+        var size = client.CurrentFile?.SizeMb ?? client.SmallestFileSizeMb;
 
-        folderVm.CurrentFileText = $"Client {client.Id} - {client.SmallestFileSizeMb} MB (min)";
-        folderVm.Progress = client.TotalProgress * 100;
+        folderVm.CurrentFileText = $"Client {client.Id} - {size} MB";
+        folderVm.Progress = client.CurrentFileProgress * 100;
     }
 
     private void OnClientUpdated(Client client)
     {
         var vm = ClientQueue.FirstOrDefault(x => x.Model == client);
-        if (vm != null)
-            vm.Progress = client.TotalProgress * 100;
+        vm?.RefreshFromModel();
     }
 
     private void RecomputePrioritiesAndRefresh()
     {
         var now = DateTimeOffset.UtcNow;
-        int k = Math.Max(1, ClientQueue.Count);
+
+        // k = liczba aktywnych klientów (mających jeszcze pliki)
+        int k = Math.Max(1, ClientQueue.Count(x => x.Model.Files.Count > 0));
 
         foreach (var c in ClientQueue)
         {
+            if (c.Model.Files.Count == 0)
+                continue;
+
             double t = (now - c.Model.EnqueuedAt).TotalSeconds;
-            double s = c.Model.SmallestFileSizeMb; // najmniejszy plik klienta
+            double s = c.Model.SmallestFileSizeMb;
 
             double p = (t / k) + (k / Math.Log(1.0 + s));
 
-            c.Model.Priority = p; // <-- DODAJ
-            c.Priority = p;       // UI
+            c.Model.Priority = p;
+            c.Priority = p;
+
+            // progress i files w UI
+            c.RefreshFromModel();
         }
     }
 }

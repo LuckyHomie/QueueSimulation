@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ public sealed class SimulationEngine
     private readonly object _queueLock = new(); // do “snapshotów” i usuwania wybranego klienta
     private readonly SemaphoreSlim[] _folderSemaphores = Enumerable.Range(0, 5).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly Client?[] _folderCurrent = new Client?[5];
+    private readonly HashSet<int> _waitingIds = new();
 
     private CancellationTokenSource? _cts;
     private Task? _schedulerTask;
@@ -22,10 +24,20 @@ public sealed class SimulationEngine
     public Action? OnStateChanged; // np. “odśwież UI”
     public Action<int, Client?>? OnFolderClientChanged; // folderIndex -> client
     public Action<Client>? OnClientUpdated;
+    public Action<Client>? OnClientCompleted;
 
     public void Enqueue(Client client)
     {
-        _queue.Enqueue(client);
+        lock (_queueLock)
+        {
+            if (_waitingIds.Contains(client.Id))
+                return;
+
+            client.MarkEnqueuedNow();
+            _waitingIds.Add(client.Id);
+            _queue.Enqueue(client);
+        }
+
         OnStateChanged?.Invoke();
     }
 
@@ -91,11 +103,11 @@ public sealed class SimulationEngine
 
             var best = list.OrderByDescending(c => c.Priority).First();
 
-            // rebuild kolejki bez best
             var remaining = list.Where(c => c != best).ToList();
-            while (_queue.TryDequeue(out _)) { } // opróżnij
+            while (_queue.TryDequeue(out _)) { }
             foreach (var c in remaining) _queue.Enqueue(c);
 
+            _waitingIds.Remove(best.Id);
             return best;
         }
     }
@@ -106,27 +118,51 @@ public sealed class SimulationEngine
         try
         {
             _folderCurrent[folderIndex] = client;
-            RaiseFolderChanged(folderIndex, client);
 
-            // symulacja: prędkość per folder
-            double speedMbPerSec = 8 + folderIndex * 1.5; // np. 8, 9.5, 11, 12.5, 14
-
-            foreach (var file in client.Files)
+            // wybieramy najmniejszy plik klienta
+            var file = client.Files.OrderBy(f => f.SizeMb).FirstOrDefault();
+            if (file == null)
             {
-                file.UploadedMb = 0;
-
-                while (file.UploadedMb < file.SizeMb && !ct.IsCancellationRequested)
-                {
-                    await Task.Delay(80, ct);
-                    file.UploadedMb += speedMbPerSec * 0.08; // 80ms = 0.08s
-                    if (file.UploadedMb > file.SizeMb) file.UploadedMb = file.SizeMb;
-
-                    RaiseClientUpdated(client);
-                }
+                // klient bez plików (awaryjnie)
+                Dispatcher.UIThread.Post(() => OnClientCompleted?.Invoke(client));
+                return;
             }
 
-            // gotowe
+            client.CurrentFile = file;
+            RaiseFolderChanged(folderIndex, client);
             RaiseClientUpdated(client);
+
+            double speedMbPerSec = 8 + folderIndex * 1.5;
+
+            file.UploadedMb = 0;
+
+            while (file.UploadedMb < file.SizeMb && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(80, ct);
+                file.UploadedMb += speedMbPerSec * 0.08;
+                if (file.UploadedMb > file.SizeMb) file.UploadedMb = file.SizeMb;
+
+                RaiseClientUpdated(client);
+            }
+
+            if (ct.IsCancellationRequested)
+                return;
+
+            // plik ukończony => usuń z listy
+            client.Files.Remove(file);
+            client.CurrentFile = null;
+            RaiseClientUpdated(client);
+
+            if (client.Files.Count == 0)
+            {
+                // klient skończony => usuń z UI
+                Dispatcher.UIThread.Post(() => OnClientCompleted?.Invoke(client));
+            }
+            else
+            {
+                // klient wraca do kolejki => priorytety przeliczysz w VM na OnStateChanged
+                Enqueue(client);
+            }
         }
         catch (OperationCanceledException) { }
         finally
@@ -134,14 +170,20 @@ public sealed class SimulationEngine
             _folderCurrent[folderIndex] = null;
             RaiseFolderChanged(folderIndex, null);
             _folderSemaphores[folderIndex].Release();
+
+            // jeśli przerwano w trakcie i klient ma jeszcze pliki => wróć do kolejki (wznawianie)
+            if (ct.IsCancellationRequested && client.Files.Count > 0)
+            {
+                client.CurrentFile = null;
+                Enqueue(client);
+            }
         }
     }
 
+
     private void RaiseFolderChanged(int folderIndex, Client? client)
     {
-        // aktualizacje UI muszą wejść na wątek UI
         Dispatcher.UIThread.Post(() => OnFolderClientChanged?.Invoke(folderIndex, client));
-        Dispatcher.UIThread.Post(() => OnStateChanged?.Invoke());
     }
 
     private void RaiseClientUpdated(Client client)
