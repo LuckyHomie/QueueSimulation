@@ -48,8 +48,8 @@ public partial class MainWindowViewModel : ObservableObject
 
         int files = Math.Max(1, NumberOfFiles);
         int min = Math.Max(1, SmallestFileSizeMb);
-        
-        int smallest = _rng.Next(min, SimulationConstants.MaxFileSizeMb / 10);
+
+        int smallest = min;
 
         var sizes = new List<int>(files) { smallest };
         
@@ -71,8 +71,7 @@ public partial class MainWindowViewModel : ObservableObject
         var vm = ClientQueue.FirstOrDefault(x => x.Model == client);
         if (vm != null)
             ClientQueue.Remove(vm);
-
-        // to zmienia k => przelicz priorytety
+        
         RecomputePrioritiesAndRefresh();
     }
 
@@ -117,8 +116,7 @@ public partial class MainWindowViewModel : ObservableObject
 
             c.Model.Priority = p;
             c.Priority = p;
-
-            // progress i files w UI
+            
             c.RefreshFromModel();
         }
     }

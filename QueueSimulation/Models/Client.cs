@@ -24,5 +24,7 @@ public sealed class Client
 
     public double CurrentFileProgress => CurrentFile?.Progress ?? 0.0;
 
-    public string FileSizesText => string.Join(", ", Files.Select(f => f.SizeMb));
+    public string FileSizesText => string.Join(", ", Files
+        .OrderBy(f => f.SizeMb)
+        .Select(f => f.SizeMb));
 }
