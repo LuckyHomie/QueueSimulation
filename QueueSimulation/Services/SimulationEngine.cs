@@ -19,7 +19,10 @@ public sealed class SimulationEngine
     private bool _isRunning;
     private volatile bool _isPaused;
     private readonly ManualResetEventSlim _pauseGate = new(true);
-
+    private readonly object _clockLock = new();
+    private TimeSpan _simElapsed = TimeSpan.Zero;
+    private DateTimeOffset? _resumeUtc;
+    
     public bool IsRunning => _isRunning;
     public bool IsPaused => _isPaused;
 
@@ -39,7 +42,7 @@ public sealed class SimulationEngine
             if (_waitingIds.Contains(client.Id))
                 return;
 
-            client.MarkEnqueuedNow();
+            client.MarkEnqueuedAt(SimulationSeconds);
             _waitingIds.Add(client.Id);
             _queue.Enqueue(client);
         }
@@ -50,6 +53,12 @@ public sealed class SimulationEngine
     public void Start()
     {
         if (_cts != null) return;
+        
+        lock (_clockLock)
+        {
+            _simElapsed = TimeSpan.Zero;
+            _resumeUtc = DateTimeOffset.UtcNow;
+        }
 
         _isRunning = true;
         _isPaused = false;
@@ -62,6 +71,16 @@ public sealed class SimulationEngine
     public void Pause()
     {
         if (!_isRunning) return;
+
+        lock (_clockLock)
+        {
+            if (_resumeUtc is not null)
+            {
+                _simElapsed += DateTimeOffset.UtcNow - _resumeUtc.Value;
+                _resumeUtc = null;
+            }
+        }
+
         _isPaused = true;
         _pauseGate.Reset();
     }
@@ -69,6 +88,13 @@ public sealed class SimulationEngine
     public void Resume()
     {
         if (!_isRunning) return;
+
+        lock (_clockLock)
+        {
+            if (_resumeUtc is null)
+                _resumeUtc = DateTimeOffset.UtcNow;
+        }
+
         _isPaused = false;
         _pauseGate.Set();
     }
@@ -92,28 +118,54 @@ public sealed class SimulationEngine
         {
             _pauseGate.Wait(ct);
 
-            // znajdź wolny folder
-            int freeFolder = FindFreeFolderIndex();
-            if (freeFolder == -1)
+            int folderIndex = TryReserveFreeFolder();
+            if (folderIndex == -1)
             {
-                await Task.Delay(100, ct);
+                await Task.Delay(10, ct);
                 continue;
             }
 
-            // wybierz najlepszego klienta
             Client? selected = SelectHighestPriorityClient();
             if (selected == null)
             {
-                await Task.Delay(150, ct);
+                // nie ma klienta — zwolnij rezerwację folderu
+                _folderSemaphores[folderIndex].Release();
+                await Task.Delay(10, ct);
                 continue;
             }
 
-            // uruchom “upload” do folderu
-            _ = Task.Run(() => ProcessClientInFolderAsync(selected, freeFolder, ct), ct);
-
-            await Task.Delay(50, ct);
+            _ = Task.Run(() => ProcessClientInFolderAsync(selected, folderIndex, ct), ct);
         }
     }
+    
+    private int TryReserveFreeFolder()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            // atomowo rezerwujemy folder — jeśli semafor wolny, to go zabieramy
+            if (_folderSemaphores[i].Wait(0))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+    
+    public double SimulationSeconds
+    {
+        get
+        {
+            lock (_clockLock)
+            {
+                if (!_isRunning) return _simElapsed.TotalSeconds;
+                if (_isPaused || _resumeUtc is null) return _simElapsed.TotalSeconds;
+
+                var now = DateTimeOffset.UtcNow;
+                return (_simElapsed + (now - _resumeUtc.Value)).TotalSeconds;
+            }
+        }
+    }
+
 
     private int FindFreeFolderIndex()
     {
@@ -145,7 +197,6 @@ public sealed class SimulationEngine
 
     private async Task ProcessClientInFolderAsync(Client client, int folderIndex, CancellationToken ct)
     {
-        await _folderSemaphores[folderIndex].WaitAsync(ct);
         try
         {
             _folderCurrent[folderIndex] = client;
@@ -163,7 +214,7 @@ public sealed class SimulationEngine
             RaiseFolderChanged(folderIndex, client);
             RaiseClientUpdated(client);
 
-            double speedMbPerSec = 8 + folderIndex * 1.5;
+            double speedMbPerSec = 10;
 
             while (file.UploadedMb < file.SizeMb && !ct.IsCancellationRequested)
             {

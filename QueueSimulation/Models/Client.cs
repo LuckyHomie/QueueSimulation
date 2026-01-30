@@ -11,6 +11,8 @@ public sealed class Client
     public SimFile? CurrentFile { get; set; }
     public double Priority { get; set; }
     public void MarkEnqueuedNow() => EnqueuedAt = DateTimeOffset.UtcNow;
+    public double EnqueuedAtSimSeconds { get; private set; }
+    public void MarkEnqueuedAt(double simSeconds) => EnqueuedAtSimSeconds = simSeconds;
 
     public List<SimFile> Files { get; } = new();
 

@@ -135,24 +135,23 @@ public partial class MainWindowViewModel : ObservableObject
 
     private void RecomputePrioritiesAndRefresh()
     {
-        var now = DateTimeOffset.UtcNow;
+        double nowSim = _engine.SimulationSeconds;
 
-        // k = liczba aktywnych klientów (mających jeszcze pliki)
         int k = Math.Max(1, ClientQueue.Count(x => x.Model.Files.Count > 0));
 
         foreach (var c in ClientQueue)
         {
-            if (c.Model.Files.Count == 0)
-                continue;
+            if (c.Model.Files.Count == 0) continue;
 
-            double t = (now - c.Model.EnqueuedAt).TotalSeconds;
+            double t = nowSim - c.Model.EnqueuedAtSimSeconds;
+            if (t < 0) t = 0;
+
             double s = c.Model.SmallestFileSizeMb;
 
             double p = (t / k) + (k / Math.Log(1.0 + s));
 
             c.Model.Priority = p;
             c.Priority = p;
-            
             c.RefreshFromModel();
         }
     }
