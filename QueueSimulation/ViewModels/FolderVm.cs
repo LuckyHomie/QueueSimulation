@@ -10,5 +10,6 @@ public partial class FolderVm : ObservableObject
 
     [ObservableProperty] private string title = "";
     [ObservableProperty] private string currentFileText = "—";
-    [ObservableProperty] private double progress; // 0..100
+    [ObservableProperty] private double progress;
+    [ObservableProperty] private string progressText = "";
 }

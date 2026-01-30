@@ -16,6 +16,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly SimulationEngine _engine = new();
     private int _nextClientId = 1;
     private readonly Random _rng = new();
+    private readonly int?[] _folderClientId = new int?[5];
 
     public ObservableCollection<ClientVm> ClientQueue { get; } = new();
     public ObservableCollection<FolderVm> Folders { get; } = new();
@@ -78,23 +79,49 @@ public partial class MainWindowViewModel : ObservableObject
     private void OnFolderClientChanged(int folderIndex, Client? client)
     {
         var folderVm = Folders[folderIndex];
+
         if (client == null)
         {
+            _folderClientId[folderIndex] = null;
             folderVm.CurrentFileText = "—";
             folderVm.Progress = 0;
+            folderVm.ProgressText = "";
             return;
         }
-        
-        var size = client.CurrentFile?.SizeMb ?? client.SmallestFileSizeMb;
+
+        _folderClientId[folderIndex] = client.Id;
+
+        var file = client.CurrentFile;
+        var size = file?.SizeMb ?? client.SmallestFileSizeMb;
+        var pct = (file?.Progress ?? 0.0) * 100.0;
 
         folderVm.CurrentFileText = $"Client {client.Id} - {size} MB";
-        folderVm.Progress = client.CurrentFileProgress * 100;
+        folderVm.Progress = pct;
+        folderVm.ProgressText = $"{pct:0}%";
     }
 
     private void OnClientUpdated(Client client)
     {
+        // 1) odśwież wiersz klienta w DataGrid
         var vm = ClientQueue.FirstOrDefault(x => x.Model == client);
         vm?.RefreshFromModel();
+
+        // 2) odśwież foldery, w których ten klient aktualnie pracuje
+        for (int i = 0; i < _folderClientId.Length; i++)
+        {
+            if (_folderClientId[i] == client.Id)
+            {
+                var folderVm = Folders[i];
+
+                var file = client.CurrentFile;
+                var size = file?.SizeMb ?? client.SmallestFileSizeMb;
+                var pct = (file?.Progress ?? 0.0) * 100.0;
+
+                folderVm.CurrentFileText = $"Client {client.Id} - {size} MB";
+                folderVm.Progress = pct;
+                folderVm.ProgressText = $"{pct:0}%";
+            }
+        }
     }
 
     private void RecomputePrioritiesAndRefresh()

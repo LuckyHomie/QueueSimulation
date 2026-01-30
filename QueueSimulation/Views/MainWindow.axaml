@@ -124,12 +124,18 @@
                                Foreground="#0F172A"/>
 
                     <TextBlock Text="{Binding CurrentFileText}"
-                               Foreground="#475569"/>
+                               Foreground="#0F172A"
+                               Opacity="0.85"/>
 
                     <ProgressBar Value="{Binding Progress}"
                                  Minimum="0"
                                  Maximum="100"
-                                 Height="10"/>
+                                 Height="10"
+                                 HorizontalAlignment="Stretch"/>
+
+                    <TextBlock Text="{Binding ProgressText}"
+                               Foreground="#64748B"
+                               FontSize="12"/>
                   </StackPanel>
                 </Border>
               </DataTemplate>
