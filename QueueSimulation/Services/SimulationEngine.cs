@@ -64,7 +64,6 @@ public sealed class SimulationEngine
         if (!_isRunning) return;
         _isPaused = true;
         _pauseGate.Reset();
-        OnStateChanged?.Invoke();
     }
 
     public void Resume()
@@ -72,7 +71,6 @@ public sealed class SimulationEngine
         if (!_isRunning) return;
         _isPaused = false;
         _pauseGate.Set();
-        OnStateChanged?.Invoke();
     }
 
     public async Task StopAsync()
